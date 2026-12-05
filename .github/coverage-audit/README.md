@@ -19,3 +19,6 @@ The app's production message protocol and generated output are unchanged.
 
 The output is JSON with line/branch totals. This is a report, not a merge gate.
 No external browser requests, shipping changes, or workflow changes are made.
+
+Additional browser cases check extended play, spoiler-free copying, persisted
+statistics, cross-tab notebook conflicts, and play when storage is denied.

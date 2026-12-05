@@ -27,3 +27,6 @@ The browser scenarios retain source counters before reload or tab teardown.
 
 The recovery cases also check an unavailable local dictionary chunk and
 independent daily-round results across reload.
+
+Browser safety cases check clipboard fallback, per-notebook reset, and
+separate outcomes in Smashare and Letroso.

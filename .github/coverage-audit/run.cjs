@@ -27,7 +27,7 @@ async function port(){
   const tests=fs.readdirSync(path.join(root,'tests')).filter(f=>f.endsWith('.test.ts')).sort().map(f=>'tests/'+f);
   run(['--import','tsx','--require',path.join(__dirname,'unit-loader.cjs'),'--test','--test-concurrency=2',...tests]);
   run(['node_modules/vite/bin/vite.js','build','--config','.github/coverage-audit/vite.config.mjs']);
-  for(const file of ['worker-probe.cjs','mode-probe.cjs','locale-probe.cjs','result-probe.cjs','advice-ui-probe.cjs']){
+  for(const file of ['worker-probe.cjs','mode-probe.cjs','locale-probe.cjs','result-probe.cjs','advice-ui-probe.cjs','continuation-probe.cjs','notebook-race-probe.cjs','storage-denied-probe.cjs']){
     run([path.join(__dirname,file)],{LEXI_COVERAGE_PORT:await port()});
   }
   run([path.join(__dirname,'combine.cjs')]);

@@ -14,3 +14,11 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm audit --audit-level=moderate
+      # Node-only baseline. Browser-only code is not measured here.
+      - name: Report Lexi Conquest unit coverage
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 8
+        run: |
+          npm run prepare:translation-audits
+          node --import tsx --experimental-test-coverage --test-coverage-include='src/**/*.ts' --test 'tests/*.test.ts'

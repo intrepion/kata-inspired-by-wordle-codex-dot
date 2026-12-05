@@ -36,6 +36,7 @@ const port=process.env.LEXI_COVERAGE_PORT,origin='http://127.0.0.1:'+port;
    const text=await page.evaluate(()=>window.copiedResult);
    assert.match(text,/Lexi Conquest/);
    assert.doesNotMatch(text,/FLOSS/i);
+   fs.writeFileSync(path.join(work,'continuation-after-copy-counters.json'),JSON.stringify(await page.evaluate(()=>globalThis.__coverage__)));
    await page.reload();
    await page.getByLabel('Revealed answer FLOSS').waitFor();
    await page.locator('#stats').click();

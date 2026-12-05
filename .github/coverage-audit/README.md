@@ -22,3 +22,5 @@ No external browser requests, shipping changes, or workflow changes are made.
 
 Additional browser cases check extended play, spoiler-free copying, persisted
 statistics, cross-tab notebook conflicts, and play when storage is denied.
+
+The browser scenarios retain source counters before reload or tab teardown.

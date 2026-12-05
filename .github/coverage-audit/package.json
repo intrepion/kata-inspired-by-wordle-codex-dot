@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "coverage": "node --experimental-vm-modules report.cjs"
+    "coverage": "node run.cjs"
   },
   "devDependencies": {
     "istanbul-lib-coverage": "3.2.2",

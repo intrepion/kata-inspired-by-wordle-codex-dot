@@ -1,0 +1,21 @@
+# Lexi Conquest authored browser and worker coverage
+
+Run from the repository root with Node, npm, and Chromium available:
+
+```sh
+npm ci --ignore-scripts
+npm ci --prefix coverage-tools --ignore-scripts
+npm ci --prefix .github/coverage-audit --ignore-scripts
+CHROMIUM_EXECUTABLE=/path/to/chromium node .github/coverage-audit/run.cjs
+```
+
+Omit the environment variable if Chromium for the locked Playwright version is
+installed. The opt-in audit checks the application's 52 executable TypeScript
+modules. Dataset tables, license and dictionary assets, types, and build tooling
+are outside this runtime denominator. Unit tests and actual loopback browser
+scenarios are combined against identical source maps. The temporary browser
+build snapshots each worker's counters on its terminal reply before teardown.
+The app's production message protocol and generated output are unchanged.
+
+The output is JSON with line/branch totals. This is a report, not a merge gate.
+No external browser requests, shipping changes, or workflow changes are made.

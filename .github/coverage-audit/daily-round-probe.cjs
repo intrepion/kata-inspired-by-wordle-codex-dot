@@ -1,0 +1,50 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),{spawn}=require('node:child_process'),{once}=require('node:events'),{setTimeout:delay}=require('node:timers/promises');
+const {chromium}=require('../../coverage-tools/node_modules/playwright');
+const root=path.resolve(__dirname,'../..'), work=process.env.LEXI_COVERAGE_WORK;
+const port=process.env.LEXI_COVERAGE_PORT,origin='http://127.0.0.1:'+port;
+(async()=>{
+ const server=spawn(process.execPath,['node_modules/vite/bin/vite.js','preview','--config','.github/coverage-audit/vite.config.mjs','--host','127.0.0.1','--port',port,'--strictPort'],{cwd:root,stdio:['ignore','inherit','inherit']});
+ let browser;
+ try{
+   let ready=false;
+   for(let i=0;i<80;i++){if(server.exitCode!==null)throw Error('Vite exited before localhost was ready');try{ready=(await fetch(origin,{signal:AbortSignal.timeout(300)})).ok;}catch{}if(ready)break;await delay(250);}
+   assert.ok(ready);
+   browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE || undefined});
+   const context=await browser.newContext({locale:'en-US',timezoneId:'UTC'});
+   await context.route('**/*',route=>route.request().url().startsWith(origin+'/')?route.continue():route.abort());
+   const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
+   await page.clock.setFixedTime(new Date('2026-12-05T17:00:00Z'));
+   await page.goto(origin);
+   await page.getByRole('combobox',{name:'Variety',exact:true}).selectOption('en-US');
+   await page.getByRole('combobox',{name:'Rules',exact:true}).selectOption('one');
+   const rounds=page.locator('#daily-rounds');
+   assert.equal(await rounds.locator('button').count(),5);
+   assert.equal(await rounds.getByRole('button',{name:'Daily round 1 of 5',exact:true}).getAttribute('aria-pressed'),'true');
+   await page.locator('#start-puzzle').click();
+   await page.locator('#give-up').click();
+   await page.locator('#confirm-give-up').click();
+   const closed=rounds.getByRole('button',{name:'Daily round 1 of 5, closed',exact:true});
+   await closed.waitFor();
+   const reveal=page.locator('.revealed-definition');
+   const firstResult=await reveal.innerText();
+   assert.ok(firstResult.trim());
+   const second=rounds.getByRole('button',{name:'Daily round 2 of 5',exact:true});
+   await second.click();
+   assert.equal(await second.getAttribute('aria-pressed'),'true');
+   assert.equal(await reveal.count(),0);
+   fs.writeFileSync(path.join(work,'daily-round-before-counters.json'),JSON.stringify(await page.evaluate(()=>globalThis.__coverage__)));
+   await page.reload();
+   assert.equal(await second.getAttribute('aria-pressed'),'true');
+   assert.equal(await reveal.count(),0);
+   await closed.click();
+   await reveal.waitFor();
+   assert.ok((await reveal.innerText()).trim());
+   assert.equal(await closed.getAttribute('aria-pressed'),'true');
+   await page.locator('#stats').click();
+   assert.equal(await page.locator('#stats-mode').inputValue(),'one');
+   assert.equal(await page.locator('#modal [data-stat="Lost"]').innerText(),'1');
+   fs.writeFileSync(path.join(work,'daily-round-restored-counters.json'),JSON.stringify(await page.evaluate(()=>globalThis.__coverage__)));
+   console.log('Daily One Possibility keeps closed-round results separate across reload and counts the loss exactly once.');
+   assert.deepEqual(errors,[]);
+ }finally{if(browser)await browser.close();if(server.exitCode===null&&server.signalCode===null){const stop=once(server,'exit');server.kill();await stop;}}
+})().catch(e=>{console.error(e);process.exitCode=1});

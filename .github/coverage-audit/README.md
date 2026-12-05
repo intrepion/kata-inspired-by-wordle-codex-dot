@@ -30,3 +30,6 @@ independent daily-round results across reload.
 
 Browser safety cases check clipboard fallback, per-notebook reset, and
 separate outcomes in Smashare and Letroso.
+
+Localized variant cases verify regional keyboards and keep accepted Letroso
+guesses separate from Smashare across 14 language varieties.

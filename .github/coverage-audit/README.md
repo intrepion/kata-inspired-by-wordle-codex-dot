@@ -33,3 +33,6 @@ separate outcomes in Smashare and Letroso.
 
 Localized variant cases verify regional keyboards and keep accepted Letroso
 guesses separate from Smashare across 14 language varieties.
+
+Variant recovery cases verify blocked Letroso difficulty changes, extended
+Smashare after reload, and spoiler-free manual sharing with clipboard denied.

@@ -36,3 +36,7 @@ guesses separate from Smashare across 14 language varieties.
 
 Variant recovery cases verify blocked Letroso difficulty changes, extended
 Smashare after reload, and spoiler-free manual sharing with clipboard denied.
+
+The guides and hints scenario exercises regional Letroso instructions,
+Smashare hint persistence and statistics, explicit Conquest restart when
+Strict conflicts with saved clues, and invalid or duplicate keyboard guesses.

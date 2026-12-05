@@ -31,6 +31,10 @@ const port=process.env.LEXI_COVERAGE_PORT,origin='http://127.0.0.1:'+port;
      await page.getByRole('button',{name:'How to play',exact:true}).click();
      assert.ok(await page.locator('#modal h2').isVisible());
      await page.locator('#close').click();
+     await page.locator('#about').click();
+     assert.match(await page.locator('#modal h2').innerText(),/word (and learning )?guide/i);
+     assert.match(await page.locator('#modal').innerText(),/sources|license|bundled|meaning/i);
+     await page.locator('#close').click();
      await len.selectOption('5');
      const startRound=page.locator('#start-puzzle');
      if(await startRound.isVisible())await startRound.click();
@@ -50,8 +54,17 @@ const port=process.env.LEXI_COVERAGE_PORT,origin='http://127.0.0.1:'+port;
    }
    await family.selectOption('en');await variety.selectOption('en-US');
    assert.ok(await page.getByRole('group',{name:'Fieldnote 1: ALLEY',exact:true}).isVisible());
+   for(const region of ['en-GB','en-AU','en-US']){
+     await variety.selectOption(region);
+     await page.locator('#about').click();
+     assert.match(await page.locator('#modal h2').innerText(),/independent field guide/i);
+     const guide=await page.locator('#modal').innerText();
+     assert.match(guide,/SCOWL/);
+     assert.match(guide,new RegExp(({'en-GB':'British','en-AU':'Australian','en-US':'American'})[region]+' spelling','i'));
+     await page.locator('#close').click();
+   }
    fs.writeFileSync(path.join(work,'locale-counters.json'),JSON.stringify(await page.evaluate(()=>globalThis.__coverage__)));
-   console.log('All 14 non-English variety selections and guides work; US fieldnote stays separate.');
+   console.log('Regional word guides and definitions render across 17 varieties; US fieldnote stays separate.');
    assert.deepEqual(errors,[]);
  }finally{if(browser)await browser.close();if(server.exitCode===null&&server.signalCode===null){const stop=once(server,'exit');server.kill();await stop;}}
 })().catch(e=>{console.error(e);process.exitCode=1});

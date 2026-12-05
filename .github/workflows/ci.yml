@@ -22,3 +22,11 @@ jobs:
         run: |
           npm run prepare:translation-audits
           node --import tsx --experimental-test-coverage --test-coverage-include='src/**/*.ts' --test 'tests/*.test.ts'
+      - name: Verify separate Lexi Conquest browser notebooks
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 6
+        run: |
+          npm ci --prefix coverage-tools --ignore-scripts --no-audit --no-fund
+          node coverage-tools/node_modules/playwright/cli.js install --only-shell chromium
+          node coverage-tools/regional-notebooks.mjs

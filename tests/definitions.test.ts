@@ -46,3 +46,45 @@ test('failed requests show error and can retry, while missing words remain disti
 test('only submitted, currently suggested or explicitly revealed words are available for definitions',()=>{
  assert.equal(definitionVisible('APPLE',[],null),false);assert.equal(definitionVisible('APPLE',['ALLEY'],null,['CRANE']),false);assert.equal(definitionVisible('ALLEY',['ALLEY'],null),true);assert.equal(definitionVisible('CRANE',[],null,['CRANE']),true);assert.equal(definitionVisible('APPLE',[],'APPLE'),true);assert.equal(definitionVisible('<img>',[],'<img>'),false);
 });
+
+test('malformed senses are skipped, display limits hold, and oversized responses are rejected before decoding',async()=>{
+ const senses=[null,{},...Array.from({length:12},(_,i)=>({definition:`Sense ${i+1}`}))];
+ const entries=Array.from({length:11},()=>({language:'English',definitions:senses}));
+ assert.deepEqual(parseDefinitions({en:entries},'ABBEY').entries,Array.from({length:8},()=>({
+  partOfSpeech:'Part of speech not supplied',senses:Array.from({length:8},(_,i)=>`Sense ${i+1}`),
+ })));
+ assert.deepEqual(parseDefinitions({en:[null,{definitions:[]},{definitions:[{definition:''}]}]},'ABBEY').entries,[]);
+ assert.equal(definitionText('&unknown; &#0; &#xD800; &#1114112; &#x1F34E;'),'&unknown; 🍎');
+ const client=new DefinitionClient(async()=>new Response('not read',{headers:{'content-length':'200001'}}));
+ await assert.rejects(client.lookup('ABBEY'),(e:DefinitionError)=>e.reason==='invalid');
+});
+
+test('word cache refreshes recent entries and evicts the oldest after the 64-entry limit',async()=>{
+ const words=Array.from({length:65},(_,i)=>String.fromCharCode(65+Math.floor(i/26),65+i%26)+'AA');
+ let calls=0;
+ const client=new DefinitionClient(async()=>{calls++;return response()},1000);
+ for(const word of words.slice(0,64))await client.lookup(word);
+ assert.equal(calls,64);
+ assert.equal(client.peek(words[0])?.word,words[0]);
+ await client.lookup(words[64]);
+ assert.equal(client.peek(words[1]),null);
+ assert.equal(client.peek(words[0])?.word,words[0]);
+ await client.lookup(words[1]);
+ assert.equal(calls,66);
+});
+
+test('opening an invalid word leaves the current panel alone and hidden requests do nothing',async()=>{
+ let calls=0;
+ const client=new DefinitionClient(async()=>{calls++;return response()},1000);
+ const session=new DefinitionSession(client,()=>{},0);
+ session.request();
+ assert.equal(session.state.phase,'hidden');
+ session.open('ABBEY');
+ session.open('not/valid');
+ assert.deepEqual(session.state,{phase:'idle',word:'ABBEY'});
+ assert.equal(calls,0);
+ const promise=client.lookup('ABBEY');
+ await promise;
+ session.open('ABBEY');
+ assert.equal(session.state.phase,'ready');
+});

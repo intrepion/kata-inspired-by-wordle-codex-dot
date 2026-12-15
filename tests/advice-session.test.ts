@@ -48,3 +48,23 @@ test('Easy opening analysis runs before any guess and reuses only identical publ
  for(const run of fresh){session.show(null);session.show(observedClues(run),'optimal');assert.equal(phase(session),'ready');assert.equal(workers.length,1);assert.equal(run.assisted,true)}
  session.show(observedClues(submit(fresh[0],'ALLEY').run),'optimal');assert.equal(phase(session),'loading');const late=workers[1].onmessage;session.show(observedClues(newRun('APPLE','easy')),'optimal');assert.equal(workers[1].terminated,true);assert.equal(phase(session),'ready');late?.call(workers[1] as unknown as Worker,{data:{key:workers[1].requests[0].key,result:result(2)}} as MessageEvent);assert.equal(session.state.phase==='ready'&&session.state.result.totalCandidates,2094);session.stop();
 });
+
+test('worker replies must match the active key and candidate count before becoming advice',()=>{
+ const workers:FakeWorker[]=[];
+ const session=new AdviceSession(()=>{const w=new FakeWorker();workers.push(w);return w},()=>{});
+ const run=newImpossible();
+ session.show(run);
+ const request=workers[0].requests[0],total=run.candidates.length;
+ workers[0].reply({key:'not-current',result:result(total)});
+ assert.equal(phase(session),'loading');
+ workers[0].reply({key:request.key,result:result(total-1)});
+ assert.equal(phase(session),'error');
+ assert.equal(workers[0].terminated,true);
+ session.stop();session.show(run);
+ workers[1].reply({key:workers[1].requests[0].key,error:'Ranking failed'});
+ assert.equal(phase(session),'error');
+ session.stop();session.show(run);
+ workers[2].onerror?.call(workers[2] as unknown as Worker,{} as ErrorEvent);
+ assert.equal(phase(session),'error');
+ assert.equal(workers[2].terminated,true);
+});

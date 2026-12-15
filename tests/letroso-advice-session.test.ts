@@ -36,3 +36,24 @@ test('worker and startup failures are visible without repeated retries on typing
  let attempts=0;const failed=new LetrosoAdviceSession(()=>{attempts++;throw Error('blocked')},()=>{});failed.show(opening());assert.equal(phase(failed),'error');failed.show(opening());assert.equal(attempts,1);failed.stop();assert.equal(phase(failed),'hidden');
  const worker=new FakeWorker(),session=new LetrosoAdviceSession(()=>worker,()=>{});session.show(opening());worker.reply({key:letrosoAdviceKey(opening()),error:'Analysis unavailable'});assert.equal(phase(session),'error');assert.equal(worker.terminated,true);session.show(opening());assert.equal(phase(session),'error');
 });
+
+
+test('cache is bounded and an active worker error does not affect the next request',()=>{
+ const workers:FakeWorker[]=[];
+ const session=new LetrosoAdviceSession(()=>{const w=new FakeWorker();workers.push(w);return w},()=>{});
+ const base=opening();
+ const observations=(n:number)=>({...base,guesses:[String(n)]});
+ for(let i=0;i<13;i++){
+  session.show(observations(i));
+  workers[i].reply({key:workers[i].requests[0].key,result});
+  assert.equal(phase(session),'ready');
+ }
+ session.show(observations(0));
+ assert.equal(workers.length,14,'the oldest result is no longer in the cache');
+ workers[13].onerror?.call(workers[13] as unknown as Worker,{} as ErrorEvent);
+ assert.equal(workers[13].terminated,true);
+ assert.equal(phase(session),'error');
+ session.show(observations(12));
+ assert.equal(phase(session),'ready');
+ assert.equal(workers.length,14,'the most recent result remains cached');
+});

@@ -401,6 +401,194 @@ try{
   await page.getByRole('group',{name:/Fieldnote 1: ALLEY/}).waitFor();
  });
 
+ await scenario('a changed draft invalidates a stale surrender and an easier level keeps the same round',async({page,start,enter})=>{
+  await start('strict');await enter('ALLEY');
+  const row=page.getByRole('group',{name:/Fieldnote 1: ALLEY/});await row.waitFor();
+  await page.locator('#give-up').click();
+  await page.evaluate(()=>{
+   const key=Object.keys(localStorage).find(k=>{try{return JSON.parse(localStorage.getItem(k))?.daily?.guesses?.[0]==='ALLEY'}catch{return false}});
+   if(!key)throw new Error('Fixture could not find the active notebook');
+   const save=JSON.parse(localStorage.getItem(key));
+   save.daily.draft='A';localStorage.setItem(key,JSON.stringify(save));
+  });
+  await page.locator('#confirm-give-up').click();
+  assert.match(await page.locator('#message').textContent(),/puzzle changed/);
+  await row.waitFor();await page.locator('#give-up').click();
+  await page.locator('[data-easier="normal"]').click();
+  assert.match(await page.locator('#message').textContent(),/Same puzzle and guesses/);
+  await row.waitFor();
+  assert.equal(await page.locator('section.revealed-definition').count(),0);
+ });
+
+ await scenario('practice One possibility prompts before replacing an active draft',async({page,start,enter})=>{
+  await page.locator('#word-length').selectOption('3');
+  await page.locator('#mode-select').selectOption('one');
+  await page.locator('#schedule-select').selectOption('practice');
+  await start();await enter('A',false);
+  const next=page.getByRole('button',{name:/New one possibility/});
+  const draft=page.locator('#board .board-row.active .filled');
+  assert.equal(await draft.count(),1);
+  await next.click();await page.locator('#keep-one').click();
+  assert.equal(await draft.count(),1);
+  await next.click();await page.locator('#next-one').click();await start();
+  assert.equal(await draft.count(),0);
+  assert.equal(await page.locator('#board .fieldnote').count(),1);
+  await page.locator('#language').selectOption('fil');
+  await page.locator('#about').click();
+  assert.match(await page.locator('#modal-content').textContent(),/Filipino.*Philippines/);
+  await page.locator('#close').click();
+ });
+
+ await scenario('expanding a fallback translation and refocusing it survives a board redraw',async({page,start,enter})=>{
+  await page.locator('#language').selectOption('es');
+  await page.locator('#word-length').selectOption('10');await start();await enter('ACANTILADO');
+  const word=page.locator('[data-inline-definition="ACANTILADO"]');
+  const summary=word.locator('summary.translation-meanings');
+  await summary.click();await summary.filter({hasText:/Fewer/}).waitFor();
+  await summary.focus();
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await summary.filter({hasText:/Fewer/}).waitFor();
+  assert.equal(await summary.evaluate(node=>node===document.activeElement),true);
+  await word.locator('a.translation-source').focus();
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  assert.equal(await word.locator('a.translation-source').evaluate(node=>node===document.activeElement),true);
+ });
+
+ await scenario('Daily Smashare shares a win or loss without either answer word',async({page,start})=>{
+  await page.locator('#mode-select').selectOption('smashare');
+  await start();
+  const panel=page.locator('#smash-panel');
+  const answer=await page.evaluate(()=>{
+   const key=Object.keys(localStorage).find(key=>key.endsWith('.smashare.v1.daily.2026-11-06.game'));
+   if(!key)throw new Error('Expected a Daily Smashare notebook');
+   return JSON.parse(localStorage.getItem(key)).answer;
+  });
+  for(const letter of answer.merged)await panel.locator(`[data-smash-key="${letter}"]`).click();
+  await panel.locator('[data-smash-key="↵"]').click();
+  await panel.getByRole('button',{name:'Copy spoiler-free result'}).click();
+  const win=await page.locator('#smash-share-text').inputValue();
+  assert.match(win,/1\/6/);
+  assert.ok(!win.includes(answer.first)&&!win.includes(answer.second)&&!win.includes(answer.merged));
+  await page.locator('#smash-copy-status').filter({hasText:'Copied.'}).waitFor();
+  await page.locator('#close').click();
+  await page.clock.setFixedTime(new Date('2026-11-07T12:00:00Z'));
+  await page.evaluate(()=>{window.dispatchEvent(new Event('focus'));navigator.clipboard.writeText=async()=>{throw new DOMException('Test rejection','NotAllowedError')}});
+  await start();
+  await panel.getByRole('button',{name:'Give up',exact:true}).click();
+  await page.locator('#smash-confirm').click();
+  await panel.getByRole('button',{name:'Copy spoiler-free result'}).click();
+  assert.match(await page.locator('#smash-share-text').inputValue(),/X\/6/);
+  await page.locator('#smash-copy-status').filter({hasText:'Copy unavailable'}).waitFor();
+ },()=>{Object.defineProperty(navigator,'clipboard',{value:{writeText:async()=>{}}})});
+
+ await scenario('legacy notebook export preserves the original value and excludes unrelated entries',async({page,start,enter})=>{
+  await start();await enter('ALLEY');
+  await page.evaluate(()=>{
+   localStorage.setItem('morrowmark.v1','original test notebook');
+   localStorage.setItem('morrowmark.v1.en-GB','British test notebook');
+   localStorage.setItem('unrelated-profile','test preference');
+  });
+  await page.locator('#settings').click();
+  const downloadEvent=page.waitForEvent('download');
+  await page.locator('#export-original-english').click();
+  const download=await downloadEvent;
+  assert.equal(download.suggestedFilename(),'lexi-conquest-original-english-notebooks.json');
+  const file=JSON.parse(readFileSync(await download.path(),'utf8'));
+  assert.equal(file.version,1);
+  assert.deepEqual(file.notebooks,{'morrowmark.v1':'original test notebook'});
+  assert.deepEqual(await page.evaluate(()=>['morrowmark.v1','morrowmark.v1.en-GB','unrelated-profile'].map(key=>localStorage.getItem(key))),
+   ['original test notebook','British test notebook','test preference']);
+  await download.delete();
+  await page.locator('#close').click();
+  await page.getByRole('group',{name:/Fieldnote 1: ALLEY/}).waitFor();
+ });
+
+ await scenario('an unaccented Portuguese guess lists both distinct source spellings',async({page,start,enter})=>{
+  await page.locator('#language').selectOption('pt');
+  await page.locator('#variety').selectOption('pt-PT');await start();
+  await enter('FORCA');
+  const word=page.locator('[data-inline-definition="FORCA"]');
+  const links=word.locator('a.definition-source');
+  await links.nth(1).waitFor();
+  const urls=await links.evaluateAll(elements=>elements.map(link=>decodeURIComponent(new URL(link.href).pathname)));
+  assert.deepEqual([...new Set(urls)].sort(),['/wiki/forca','/wiki/força'].sort());
+  assert.equal(urls.length,2);
+ });
+
+ await scenario('losing a Daily Absurd target records a loss without revealing a replacement answer',async({page,start,enter})=>{
+  await page.locator('#word-length').selectOption('3');
+  await page.locator('#mode-select').selectOption('absurd');
+  await start();
+  const {guess,target}=await page.evaluate(async()=>{
+   const [{dailyAbsurdTarget},{vocabulary},{largestBucket}]=await Promise.all([
+    import('/src/daily-variants.ts'),import('/src/words.ts'),import('/src/impossible.ts'),
+   ]);
+   const {target}=dailyAbsurdTarget('2026-11-06',3,'en-US');
+   const {answers,allowed}=vocabulary(3,'en-US');
+   const guess=[...allowed].find(word=>!largestBucket(answers,word,'en-US').candidates.includes(target));
+   return {guess,target};
+  });
+  assert.ok(guess);
+  await enter(guess);
+  assert.match(await page.locator('#message').textContent(),/target.*eliminated/i);
+  assert.equal(await page.locator('.revealed-definition').count(),0);
+  await page.getByRole('button',{name:/Copy spoiler-free result/}).click();
+  const share=await page.locator('#share-text').inputValue();
+  assert.match(share,/Absurd Daily/);
+  assert.ok(!share.includes(guess)&&!share.includes(target));
+  await page.locator('#close').click();
+  await page.locator('#stats').click();
+  assert.equal(await page.locator('[data-stat="Lost"]').textContent(),'1');
+ });
+
+ await scenario('unavailable storage reads default safely without discarding the running puzzle',async({page,start,enter})=>{
+  await start();
+  await enter('ALLEY');
+  await page.getByRole('group',{name:/Fieldnote 1: ALLEY/}).waitFor();
+  assert.match(await page.locator('#message').textContent(),/Saving is unavailable/);
+  await page.locator('#stats').click();
+  await page.getByRole('heading',{name:'Statistics unavailable.'}).waitFor();
+  await page.locator('#close').click();
+  await page.getByRole('group',{name:/Fieldnote 1: ALLEY/}).waitFor();
+ },()=>{Storage.prototype.getItem=()=>{throw new DOMException('Test blocked reads','SecurityError')}});
+
+ await scenario('contrast, optional advice, and notebook reset are scoped to the selected notebook',async({page,start,enter,capture})=>{
+  await start();await enter('ALLEY');
+  const us=page.getByRole('group',{name:/Fieldnote 1: ALLEY/});await us.waitFor();
+  await page.locator('#settings').click();
+  await page.locator('#contrast').check();
+  await page.locator('#suboptimal-toggle').check();
+  await page.locator('#close').click();
+  const options=page.locator('#suboptimal-list>li>strong');
+  await options.first().waitFor();
+  assert.ok(await options.count()<=5);
+  assert.equal(await page.locator('body').evaluate(el=>el.classList.contains('contrast')),true);
+  await page.locator('#settings').click();await page.locator('#suboptimal-toggle').uncheck();
+  await page.locator('#reset').click();await page.locator('#cancel-reset').click();await page.locator('#close').click();
+  await us.waitFor();
+  assert.equal(await page.locator('#suboptimal-advice').isVisible(),false);
+  await page.locator('#variety').selectOption('en-GB');await start();await enter('APPLE');
+  const gb=page.getByRole('group',{name:/Fieldnote 1: APPLE/});await gb.waitFor();
+  await page.locator('#settings').click();await page.locator('#reset').click();await page.locator('#confirm-reset').click();
+  assert.equal(await gb.count(),0);
+  await page.locator('#variety').selectOption('en-US');await us.waitFor();
+  assert.equal(await page.locator('body').evaluate(el=>el.classList.contains('contrast')),true);
+  await capture();await page.reload();await us.waitFor();
+ });
+
+ await scenario('a failed local meaning bundle never erases a submitted guess',async({page,start,enter,capture})=>{
+  await page.route('**/src/data/definitions/5.json*',route=>route.abort());
+  await start();await enter('ALLEY');
+  const word=page.locator('[data-inline-definition="ALLEY"]');
+  await word.locator('.definition-meaning').filter({hasText:/could not load/}).waitFor();
+  assert.ok(await page.getByRole('group',{name:/Fieldnote 1: ALLEY/}).isVisible());
+  await capture();await page.unroute('**/src/data/definitions/5.json*');
+  await page.reload();await page.getByRole('group',{name:/Fieldnote 1: ALLEY/}).waitFor();
+  await word.locator('.definition-meaning').filter({hasText:/alley|passage|street|path/i}).waitFor();
+  await enter('CRANE');
+  await page.getByRole('group',{name:/Fieldnote 2: CRANE/}).waitFor();
+ });
+
  await scenario('storage failure preserves playable input on a mobile viewport',async({page,start,enter})=>{
   await start();
   await enter('ALLEY');

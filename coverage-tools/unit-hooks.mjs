@@ -1,17 +1,17 @@
-import {registerHooks,stripTypeScriptTypes} from 'node:module';
-import {writeFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {registerHooks} from 'node:module';
+import {readFileSync,writeFileSync} from 'node:fs';
+import {join,relative} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {instrumentApplicationSource,isApplicationSource} from './instrument.mjs';
+import {isApplicationSource,root} from './instrument.mjs';
 
-const output=process.env.LEXI_UNIT_COUNTER_DIR;
-if(!output)throw new Error('Unit coverage hooks must be launched by the coverage reporter.');
+const output=process.env.LEXI_UNIT_COUNTER_DIR,compiled=process.env.LEXI_UNIT_MODULE_DIR;
+if(!output||!compiled)throw new Error('Unit coverage hooks must be launched by the coverage reporter.');
 registerHooks({load(url,context,next){
  if(!url.startsWith('file:'))return next(url,context);
  const path=fileURLToPath(url);
  if(!isApplicationSource(path))return next(url,context);
- const {code}=instrumentApplicationSource(path);
- return {format:'module',source:stripTypeScriptTypes(code,{mode:'transform'}),shortCircuit:true};
+ const source=readFileSync(join(compiled,relative(root,path)),'utf8');
+ return {format:'module',source,shortCircuit:true};
 }});
 process.on('exit',()=>{
  if(globalThis.__coverage__)writeFileSync(join(output,process.pid+'.json'),JSON.stringify(globalThis.__coverage__));

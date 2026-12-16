@@ -11,7 +11,7 @@ node coverage-tools/report.mjs
 ```
 
 This report instruments authored `src/**/*.ts` before transpilation and combines the
-unit and worker test counters with the actual browser entrypoint exercised in Chromium.
+unit and worker test counters with the authored source modules and real entrypoint exercised in Chromium.
 All application TypeScript starts with a zero-count map, so untouched source remains
 in the denominator. Type declarations, dictionary data files, styles, and tooling are
 not app coverage. The separate domain/worker and entrypoint figures identify where the

@@ -4,16 +4,19 @@ import {resolve} from 'node:path';
 import {createServer} from 'vite';
 import coverage from 'istanbul-lib-coverage';
 import {chromium} from 'playwright';
-import {instrumentApplicationSource,root} from './instrument.mjs';
+import {instrumentApplicationSource,isApplicationSource,root} from './instrument.mjs';
 
 const entry=resolve(root,'src/main.ts');
-const {name:filename,code,coverage:initial}=instrumentApplicationSource(entry);
+const {name:filename,coverage:initial}=instrumentApplicationSource(entry);
+const expected=new Map([[filename,initial]]);
 const map=coverage.createCoverageMap({[filename]:initial});
 const server=await createServer({root,server:{host:'127.0.0.1',port:0,strictPort:true,hmr:false,watch:null},
  plugins:[{name:'lexi-entry-coverage',enforce:'pre',transform(source,id){
-  if(id!==entry)return;
-  assert.equal(source,readFileSync(entry,'utf8'));
-  return {code,map:null};
+  if(!isApplicationSource(id))return;
+  assert.equal(source,readFileSync(id,'utf8'));
+  const instrumented=instrumentApplicationSource(id);
+  expected.set(instrumented.name,instrumented.coverage);
+  return {code:instrumented.code,map:null};
  }}]});
 let browser;
 try{
@@ -22,19 +25,23 @@ try{
  assert.ok(address&&typeof address==='object'&&address.address==='127.0.0.1');
  const origin=`http://127.0.0.1:${address.port}`;
  browser=await chromium.launch(process.env.LEXI_SANDBOXED_CHROMIUM==='1'?{chromiumSandbox:true}:{});
- async function scenario(name,callback,setup,options={}){
+ async function scenario(name,callback,setup,options={},initialTime='2026-11-06T12:00:00Z'){
   const context=await browser.newContext({locale:'en-US',timezoneId:'UTC',...options});
   await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+  await context.addInitScript(()=>{Math.random=()=>.42});
   if(setup)await context.addInitScript(setup);
   const page=await context.newPage();
   page.setDefaultTimeout(12000);
   const errors=[];page.on('pageerror',error=>errors.push(error.message));
   async function capture(){
-   const raw=await page.evaluate(file=>globalThis.__coverage__?.[file],filename);
-   assert.ok(raw,'instrumented entrypoint ran');
-   const data=JSON.parse(JSON.stringify(raw));
-   for(const field of ['statementMap','fnMap','branchMap'])assert.deepEqual(data[field],initial[field]);
-   map.addFileCoverage(data);
+   const raw=await page.evaluate(()=>globalThis.__coverage__);
+   assert.ok(raw?.[filename],'instrumented entrypoint ran');
+   for(const [file,data] of Object.entries(JSON.parse(JSON.stringify(raw)))){
+    const source=expected.get(file);
+    assert.ok(source,'unrecognized browser source '+file);
+    for(const field of ['statementMap','fnMap','branchMap'])assert.deepEqual(data[field],source[field]);
+    map.addFileCoverage(data);
+   }
   }
   const start=async(difficulty='normal')=>{
    const button=page.locator('#start-puzzle');
@@ -49,7 +56,7 @@ try{
    if(submit)await key('↵').click();
   };
   try{
-   await page.clock.setFixedTime(new Date('2026-11-06T12:00:00Z'));
+   await page.clock.setFixedTime(new Date(initialTime));
    await page.goto(origin);await page.locator('#variety').waitFor();
    await callback({page,start,key,enter,capture});
    assert.deepEqual(errors,[]);
@@ -209,6 +216,33 @@ try{
   assert.equal(await page.locator('#message').textContent().then(s=>s.includes('gave up')),false);
  });
 
+ await scenario('a Pacific notebook keeps round two at local midnight and resets it at UTC midnight',async({page,start})=>{
+  const rounds=page.locator('#daily-rounds button');
+  await page.locator('#word-length').selectOption('3');
+  await page.locator('#mode-select').selectOption('one');
+  await start();
+  await rounds.nth(1).click();await start();
+  await page.locator('#give-up').click();await page.locator('#confirm-give-up').click();
+  const roundTwoClosed=async()=>{
+   assert.match(await rounds.nth(1).getAttribute('aria-label'),/closed/);
+   assert.equal(await rounds.nth(1).getAttribute('aria-pressed'),'true');
+   assert.equal(await page.locator('#give-up').count(),0);
+  };
+  const advance=async(time)=>{
+   await page.clock.setFixedTime(new Date(time));
+   await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  };
+  await roundTwoClosed();
+  await advance('2026-11-06T08:01:00Z'); // Pacific Nov 6, UTC is still Nov 6.
+  await roundTwoClosed();
+  await advance('2026-11-06T23:59:00Z');await roundTwoClosed();
+  await advance('2026-11-07T00:01:00Z'); // UTC Nov 7, Pacific is still Nov 6.
+  await rounds.nth(1).click();await start();
+  assert.equal(await rounds.nth(1).getAttribute('aria-label'),'Daily round 2 of 5');
+  assert.equal(await rounds.nth(1).getAttribute('aria-pressed'),'true');
+  await page.locator('#give-up').waitFor();
+ },undefined,{timezoneId:'America/Los_Angeles'},'2026-11-06T07:59:00Z');
+
  await scenario('changing the theme in a second tab keeps prior fieldnotes',async({page,start,enter})=>{
   await start();
   await enter('ALLEY');
@@ -222,6 +256,151 @@ try{
   await other.close();
  });
 
+ await scenario('Smashare and Letroso reveal daily results and show mode-specific filters',async({page,start})=>{
+  for(const rules of ['smashare','letroso']){
+   await page.locator('#mode-select').selectOption(rules);await start();
+   const panel=page.locator('#'+(rules==='smashare'?'smash':'letroso')+'-panel');
+   const keyboardKey=(key)=>panel.locator(rules==='smashare'
+    ? `[data-smash-key="${key}"]` : `[data-letroso-key="${key}"]`);
+   await keyboardKey('A').click();await keyboardKey('⌫').click();await keyboardKey('↵').click();
+   if(rules==='smashare'){
+    await panel.getByRole('button',{name:'Reveal a letter'}).click();
+    assert.match(await panel.locator('#smash-letter-hint-status').textContent(),/Assisted/);
+    await panel.getByRole('button',{name:'Give up',exact:true}).click();
+    await page.locator('#smash-cancel').click();
+   }else{
+    await panel.getByRole('button',{name:'Give up',exact:true}).click();
+    await page.locator('#letroso-cancel').click();
+   }
+   await panel.getByRole('button',{name:'Give up',exact:true}).click();
+   await page.locator(rules==='smashare'?'#smash-confirm':'#letroso-confirm').click();
+   await page.locator('#stats').click();
+   await page.locator('[data-stat="Lost"]').waitFor();
+   assert.match(await page.locator('#statistics-results').textContent(),rules==='smashare'?/Smashare/:/Letroso/);
+   assert.equal(await panel.getByRole('button',{name:'Give up',exact:true}).count(),0);
+   await page.locator('#stats-difficulty').selectOption('easy');
+   assert.equal(await page.locator('[data-stat="Lost"]').textContent(),'0');
+   await page.locator('#stats-assistance').selectOption('assisted');
+   await page.locator('#stats-letter-hints').selectOption('with');
+   await page.locator('#stats-language').selectOption('fr');
+   await page.locator('#stats-variety').selectOption('fr-CA');
+   await page.locator('#stats-length').selectOption('6');
+   assert.match(await page.locator('#statistics-results').textContent(),/Français \(Canada\).*6 letters/);
+   assert.equal(await page.locator('#variety').inputValue(),'en-US');
+   await page.locator('#close').click();
+  }
+ });
+
+ await scenario('Spanish teaching and local dictionary meanings stay within their selected variety',async({page,start,enter})=>{
+  await page.locator('#language').selectOption('es');
+  await page.locator('#variety').selectOption('es-MX');await start();
+  await enter('TENER');
+  const mexico=page.locator('[data-inline-definition="TENER"]');
+  await mexico.locator('.dictionary-translation,.learning-material').first().waitFor();
+  assert.match(await mexico.textContent(),/Possible answer/);
+  await page.locator('#variety').selectOption('es-ES');await start();
+  assert.equal(await mexico.count(),0);
+  await enter('TENER');
+  const spain=page.locator('[data-inline-definition="TENER"]');
+  await spain.locator('.definition-source').first().waitFor();
+  await page.waitForFunction(()=>document.querySelector('[data-inline-definition="TENER"] .definition-meaning')?.textContent?.includes('Loading')===false);
+  assert.equal(await spain.getAttribute('lang'),'es');
+  assert.equal(await spain.locator('.dictionary-translation').count(),0);
+  const details=spain.locator('summary.definition-meanings');
+  if(await details.count()){await details.click();await details.filter({hasText:/Fewer/}).waitFor();await details.click()}
+ });
+
+ await scenario('declined Web Workers leave manual play available',async({page,start,enter})=>{
+  await page.locator('#language').selectOption('fil');
+  for(const rules of ['absurd','smashare','letroso']){
+   await page.locator('#mode-select').selectOption(rules);
+   await page.locator('#schedule-select').selectOption('practice');await start('easy');
+   const status=page.getByText(/(Analysis|Suggestions|Ranking) unavailable/).first();
+   await status.waitFor();
+   if(rules==='absurd'){
+    await page.locator('#give-up').click();
+    await page.locator('#cancel-give-up').click();
+   }else{
+    const key=page.locator(rules==='smashare'?'[data-smash-key="A"]':'[data-letroso-key="A"]');
+    assert.equal(await key.isEnabled(),true);await key.click();
+   }
+  }
+ },()=>{window.Worker=class {constructor(){throw new DOMException('Test worker blocked','SecurityError')}}});
+
+ await scenario('mode-specific regional guides expose the right keyboard and keep practice separate',async({page,start})=>{
+  const regions=[['fr','fr-FR'],['es','es-ES'],['pt','pt-BR'],['nl','nl-NL'],['de','de-DE'],['it','it-IT'],['sv','sv-SE'],['ru','ru-RU'],['uk','uk-UA'],['ro','ro-RO']];
+  for(const rules of ['smashare','letroso']){
+   await page.locator('#mode-select').selectOption(rules);
+   await page.locator('#schedule-select').selectOption('practice');
+   const panel=page.locator('#'+(rules==='smashare'?'smash':'letroso')+'-panel');
+   for(const [family,variety] of regions){
+    await page.locator('#language').selectOption(family);
+    await page.locator('#variety').selectOption(variety);
+    await start();
+    assert.equal(await panel.locator('div.keyboard').getAttribute('lang'),variety);
+    await page.locator('#help').click();
+    assert.match(await page.locator('#modal-content h2').textContent(),rules==='smashare'?/A little field guide/:/Letroso field guide/);
+    await page.locator('#close').click();
+   }
+  }
+ });
+
+ await scenario('an incompatible global rule can restart only the current assisted notebook',async({page,start,enter})=>{
+  await start();await enter('CRANE');
+  await page.locator('#schedule-select').selectOption('practice');await start();
+  await enter('ALLEY');await enter('TIGER');
+  const practiceRow=page.getByRole('group',{name:/Fieldnote 2: TIGER/});
+  await practiceRow.waitFor();
+  await page.getByRole('button',{name:/Fresh practice/}).click();
+  await page.locator('#keep-practice').click();await practiceRow.waitFor();
+  await page.locator('#settings').click();await page.locator('#difficulty').selectOption('strict');
+  await page.locator('#close').click();
+  await page.locator('#restart-for-difficulty').click();
+  await start('strict');
+  assert.equal(await practiceRow.count(),0);
+  assert.match(await page.locator('#mode-label').textContent(),/ASSISTED/);
+  await page.locator('#schedule-select').selectOption('daily');
+  await page.getByRole('group',{name:/Fieldnote 1: CRANE/}).waitFor();
+ });
+
+ await scenario('an unfinished Absurd round can be kept or replaced without writing a loss',async({page,start,enter})=>{
+  await page.locator('#mode-select').selectOption('absurd');
+  await page.locator('#schedule-select').selectOption('practice');
+  await start();await enter('ALLEY');
+  const row=page.getByRole('group',{name:/Fieldnote 1: ALLEY/});await row.waitFor();
+  const next=page.getByRole('button',{name:/New Absurd round/});
+  await next.click();await page.locator('#keep-impossible').click();await row.waitFor();
+  await next.click();await page.locator('#next-impossible').click();
+  assert.equal(await row.count(),0);
+  await page.locator('#stats').click();
+  assert.equal(await page.locator('[data-stat="Lost"]').textContent(),'0');
+ });
+
+ await scenario('an extended Mexican word uses the bundled fallback translation and not an external service',async({page,start,enter})=>{
+  await page.locator('#language').selectOption('es');await page.locator('#variety').selectOption('es-MX');
+  await page.locator('#word-length').selectOption('10');await start();await enter('ABANDONADO');
+  const word=page.locator('[data-inline-definition="ABANDONADO"]');
+  const translation=word.locator('.dictionary-translation').filter({hasText:/abandoned/});
+  await translation.waitFor();
+  assert.match(await translation.textContent(),/dictionary|Wiktionary/i);
+  assert.equal(await word.locator('.learning-material').count(),0);
+ });
+
+ await scenario('a read error in one mode’s stats leaves the current game usable',async({page,start,enter})=>{
+  await start();await enter('ALLEY');
+  await page.evaluate(()=>{
+   const read=Storage.prototype.getItem;
+   Storage.prototype.getItem=function(key){
+    if(key.includes('.smashare-stats.'))throw new DOMException('Test storage error','SecurityError');
+    return read.call(this,key);
+   };
+  });
+  await page.locator('#stats').click();await page.locator('#stats-mode').selectOption('smashare');
+  await page.getByRole('heading',{name:'Statistics unavailable.'}).waitFor();
+  await page.locator('#close').click();
+  await page.getByRole('group',{name:/Fieldnote 1: ALLEY/}).waitFor();
+ });
+
  await scenario('storage failure preserves playable input on a mobile viewport',async({page,start,enter})=>{
   await start();
   await enter('ALLEY');
@@ -231,7 +410,7 @@ try{
  },()=>{Storage.prototype.setItem=()=>{throw new DOMException('Test quota','QuotaExceededError')};},
  {viewport:{width:390,height:844}});
 
- const {lines,branches}=map.getCoverageSummary().toJSON();
+ const {lines,branches}=map.fileCoverageFor(filename).toSummary().toJSON();
  for(const [label,stat] of [['lines',lines],['branches',branches]]){
   console.log(`Browser entrypoint ${label} (${filename}): ${stat.covered}/${stat.total} (${(100*stat.covered/stat.total).toFixed(2)}%)`);
  }
